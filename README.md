@@ -55,6 +55,17 @@ For production, take a database backup first and run the migration before the im
 
 The `/preview/phones` page is restricted to manager sessions. Its API endpoint validates the manager bearer token, returns private uncached CSV data, and performs no database writes. To enable it in a deployment, include both phone CSV files in the backend release and set `PHONE_CATALOG_PREVIEW=true` in that backend environment. Leave the flag unset or false to disable the preview API (it returns 404). The frontend page also redirects sessions that are not managers.
 
+## PC parts and local uploads
+
+PC parts are stored separately from products and gaming codes. Apply the table migration to the MySQL database configured by `Backend/.env`, then start the backend locally:
+
+```bash
+npm run migrate:pc-parts
+npm run dev
+```
+
+Uploaded images and `.glb` models are written to `Backend/uploads` and served from `/uploads`. For local frontend testing, set `NEXT_PUBLIC_API_URL=http://localhost:5000` in the frontend's local environment and restart Next.js. The backend accepts JPG, PNG, and WebP images up to 2 MB and binary glTF `.glb` models up to 10 MB. The upload API verifies file extensions, MIME types, and file signatures.
+
 ## Available APIs
 
 ### Shopping
@@ -98,6 +109,14 @@ The `/preview/phones` page is restricted to manager sessions. Its API endpoint v
 - `PUT /api/gaming-codes/:id` - update gaming code (administrator auth required)
 - `DELETE /api/gaming-codes/:id` - delete gaming code (administrator auth required)
 - `POST /api/gaming-codes/purchase/:id` - purchase gaming code (buyer auth required, code sent to email)
+
+### PC Parts
+- `GET /api/pc-parts` - list active PC parts
+- `GET /api/pc-parts/:id` - get one active PC part
+- `GET /api/pc-parts/admin` - list all PC parts (manager auth required)
+- `POST /api/pc-parts` - create a PC part with `image` and `model_file` uploads (manager auth required)
+- `PUT /api/pc-parts/:id` - update a PC part; omit either file to keep its existing upload (manager auth required)
+- `DELETE /api/pc-parts/:id` - delete a PC part and its local files (manager auth required)
 
 ## Notes
 

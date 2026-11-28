@@ -15,6 +15,13 @@ const isMissingVariantSchema = (error) => error.code === 'ER_NO_SUCH_TABLE'
 
 async function insertOrderItem(connection, orderId, item) {
   try {
+    if (item.pcPartId) {
+      await connection.query(
+        'INSERT INTO order_items (order_id, product_id, pc_part_id, phone_variant_id, quantity, price_at_purchase) VALUES (?, NULL, ?, NULL, ?, ?)',
+        [orderId, item.pcPartId, item.quantity, item.unitPrice]
+      );
+      return;
+    }
     await connection.query(
       'INSERT INTO order_items (order_id, product_id, phone_variant_id, quantity, price_at_purchase) VALUES (?, ?, ?, ?, ?)',
       [orderId, item.productId, item.variantId || null, item.quantity, item.unitPrice]
@@ -64,7 +71,8 @@ router.post(
   '/',
   [
     body('items').isArray({ min: 1 }).withMessage('Order items are required'),
-    body('items.*.productId').isInt().withMessage('Each item must include a productId'),
+    body('items.*.productId').optional({ nullable: true }).isInt().withMessage('Product IDs must be integers'),
+    body('items.*.pcPartId').optional({ nullable: true }).isInt().withMessage('PC part IDs must be integers'),
     body('items.*.variantId').optional({ nullable: true }).isInt().withMessage('Phone variant IDs must be integers'),
     body('items.*.quantity').isInt({ gt: 0 }).withMessage('Each item quantity must be a positive integer'),
     body('customerName').notEmpty().withMessage('Customer name is required'),
@@ -104,10 +112,15 @@ router.post(
       return res.status(400).json({ message: 'A valid M-Pesa number is required for M-PESA payments' });
     }
 
-    const productIds = [...new Set(items.map(item => Number(item.productId)))].filter(id => Number.isInteger(id));
+    const productIds = [...new Set(items
+      .filter(item => item.pcPartId === undefined || item.pcPartId === null)
+      .map(item => Number(item.productId)))].filter(id => Number.isInteger(id));
+    const pcPartIds = [...new Set(items
+      .filter(item => item.pcPartId !== undefined && item.pcPartId !== null)
+      .map(item => Number(item.pcPartId)))].filter(id => Number.isInteger(id));
 
-    if (!productIds.length) {
-      return res.status(400).json({ message: 'Invalid product IDs in order items' });
+    if (!productIds.length && !pcPartIds.length) {
+      return res.status(400).json({ message: 'Invalid product or PC part IDs in order items' });
     }
 
     let connection = await pool.getConnection();
@@ -115,12 +128,21 @@ router.post(
       await connection.beginTransaction();
 
       // Row locking stock layout configurations for transaction processing safety
-      const [products] = await connection.query(
-        `SELECT id, name, price, stock, category FROM products WHERE id IN (${productIds.map(() => '?').join(',')}) FOR UPDATE`,
-        productIds
-      );
+      const [products] = productIds.length
+        ? await connection.query(
+          `SELECT id, name, price, stock, category FROM products WHERE id IN (${productIds.map(() => '?').join(',')}) FOR UPDATE`,
+          productIds
+        )
+        : [[]];
+      const [pcParts] = pcPartIds.length
+        ? await connection.query(
+          `SELECT id, name, price, stock, is_active FROM pc_parts WHERE id IN (${pcPartIds.map(() => '?').join(',')}) FOR UPDATE`,
+          pcPartIds
+        )
+        : [[]];
 
       const productMap = new Map(products.map(p => [p.id, p]));
+      const pcPartMap = new Map(pcParts.map(part => [part.id, part]));
       const variantIds = [...new Set(
         items
           .filter(item => item.variantId !== undefined && item.variantId !== null && item.variantId !== '')
@@ -139,6 +161,23 @@ router.post(
       const orderItemsData = [];
 
       for (const item of items) {
+        if (item.pcPartId) {
+          const part = pcPartMap.get(Number(item.pcPartId));
+          if (!part) throw new Error(`PC part ${item.pcPartId} not found`);
+          if (!part.is_active) throw new Error(`${part.name} is not available`);
+          if (Number(part.stock) < item.quantity) {
+            throw new Error(`Not enough stock for ${part.name}. Remaining: ${part.stock}`);
+          }
+          const unitPrice = Number(part.price);
+          totalAmount += unitPrice * item.quantity;
+          orderItemsData.push({
+            pcPartId: part.id,
+            quantity: item.quantity,
+            unitPrice,
+            name: part.name
+          });
+          continue;
+        }
         const product = productMap.get(Number(item.productId));
         if (!product) throw new Error(`Product ${item.productId} not found`);
         const isPhone = String(product.category || '').toLowerCase() === 'phones';
@@ -241,7 +280,13 @@ router.post(
 
         for (const item of orderItemsData) {
           await insertOrderItem(connection, orderId, item);
-          if (item.variantId) {
+          if (item.pcPartId) {
+            const [result] = await connection.query(
+              'UPDATE pc_parts SET stock = stock - ? WHERE id = ? AND stock >= ?',
+              [item.quantity, item.pcPartId, item.quantity]
+            );
+            if (result.affectedRows !== 1) throw new Error(`PC part sold out: ${item.name}`);
+          } else if (item.variantId) {
             const [result] = await connection.query(
               'UPDATE phone_variants SET stock = stock - ? WHERE id = ? AND stock >= ?',
               [item.quantity, item.variantId, item.quantity]

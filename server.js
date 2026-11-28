@@ -8,6 +8,7 @@ const helmet = require('helmet');
 const authRoutes = require('./routes/auth');
 const shoppingRoutes = require('./routes/shopping');
 const gamingCodesRoutes = require('./routes/gaming-codes');
+const pcPartsRoutes = require('./routes/pc-parts');
 const auth = require('./middleware/auth');
 
 const app = express();
@@ -35,6 +36,8 @@ app.use((req, res, next) => {
 
 // Cross-Origin Resource Sharing pipeline guards
 const allowedOrigins = new Set([
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
   'https://pixel-plays-iota.vercel.app',
   'https://web-portfolio-rouge-zeta.vercel.app',
   'https://www.pixelplays.co.ke',
@@ -67,6 +70,7 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
 app.use('/api/auth', authRoutes);
 app.use('/api/shopping', shoppingRoutes);
 app.use('/api/gaming-codes', gamingCodesRoutes);
+app.use('/api/pc-parts', pcPartsRoutes);
 
 // Server execution port runtime mapping
 const PORT = process.env.PORT || 5000;

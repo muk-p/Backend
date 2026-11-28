@@ -95,6 +95,7 @@ router.get('/', productLimiter, async (req, res) => {
            SELECT product_id, MIN(price) AS variant_price, SUM(stock) AS variant_stock
            FROM phone_variants WHERE is_active = 1 GROUP BY product_id
          ) pv ON pv.product_id = p.id
+           WHERE UPPER(COALESCE(p.category, '')) <> 'PC PARTS'
          ORDER BY
            CASE
              WHEN UPPER(p.category) = 'CONSOLE' THEN 1
@@ -117,6 +118,7 @@ router.get('/', productLimiter, async (req, res) => {
       [rows] = await pool.query(
         `SELECT id, slug, name, brand, category, price, stock, image_url
          FROM products
+         WHERE UPPER(COALESCE(category, '')) <> 'PC PARTS'
          ORDER BY category ASC, slug ASC
          LIMIT ?`,
         [limit]
@@ -150,6 +152,7 @@ router.get('/admin/products', requireAdminAuth, async (req, res) => {
       [rows] = await pool.query(
         `SELECT slug, name, brand, category, price, old_price, stock, image_url, images, description, is_hero, features, specs
          FROM products
+        WHERE UPPER(COALESCE(category, '')) <> 'PC PARTS'
          ORDER BY category ASC, slug ASC`
       );
     } catch (error) {
@@ -159,6 +162,7 @@ router.get('/admin/products', requireAdminAuth, async (req, res) => {
       [rows] = await pool.query(
         `SELECT slug, name, brand, category, price, old_price, stock, image_url, description, is_hero, features, specs
          FROM products
+         WHERE UPPER(COALESCE(category, '')) <> 'PC PARTS'
          ORDER BY category ASC, slug ASC`
       );
     }

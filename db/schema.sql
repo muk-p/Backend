@@ -71,6 +71,56 @@ CREATE TABLE IF NOT EXISTS gaming_codes (
 
 CREATE UNIQUE INDEX idx_gaming_codes_slug ON gaming_codes(slug);
 
+-- 5. PC PARTS (Separate catalog for image and 3D model uploads)
+CREATE TABLE IF NOT EXISTS pc_parts (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(200) NOT NULL,
+  image_url TEXT NOT NULL,
+  model_url TEXT NOT NULL,
+  category VARCHAR(100) NULL,
+  part_type VARCHAR(30) NULL,          -- case, motherboard, cpu, gpu, monitor, ...
+  sockets JSON NULL,                   -- places other parts plug into: [{name,type,position,rotation}]
+  anchor JSON NULL,                    -- where this part plugs in: {type,position,rotation}
+  model_scale DECIMAL(12,6) NOT NULL DEFAULT 1,
+  description TEXT NULL,
+  price DECIMAL(10,2) NULL,
+  stock INT NOT NULL DEFAULT 0,
+  product_id INT NULL,                 -- legacy link retained for migration compatibility
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_pc_parts_product (product_id),
+  INDEX idx_pc_parts_active (is_active),
+  INDEX idx_pc_parts_created_at (created_at),
+  FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+);
+
+-- 5b. PC SETUPS (Saved builds: a PC plus its display, keyboard, mouse and so on)
+CREATE TABLE IF NOT EXISTS pc_setups (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(200) NOT NULL,
+  description TEXT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_pc_setups_active (is_active)
+);
+
+CREATE TABLE IF NOT EXISTS pc_setup_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  setup_id INT NOT NULL,
+  part_id INT NOT NULL,
+  parent_item_id INT NULL,             -- NULL = placed directly in the scene
+  socket_name VARCHAR(40) NULL,        -- socket on the parent part this item plugs into
+  placement JSON NULL,                 -- scene placement for root items: {position,rotation_y}
+  sort_order INT NOT NULL DEFAULT 0,
+  INDEX idx_pc_setup_items_setup (setup_id),
+  INDEX idx_pc_setup_items_part (part_id),
+  FOREIGN KEY (setup_id) REFERENCES pc_setups(id) ON DELETE CASCADE,
+  FOREIGN KEY (part_id) REFERENCES pc_parts(id) ON DELETE CASCADE,
+  FOREIGN KEY (parent_item_id) REFERENCES pc_setup_items(id) ON DELETE CASCADE
+);
+
 -- 5. INDIVIDUAL GAMING CODES INVENTORY (The actual keys sold to users)
 CREATE TABLE IF NOT EXISTS gaming_code_inventory (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -102,12 +152,14 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE TABLE IF NOT EXISTS order_items (
   id INT AUTO_INCREMENT PRIMARY KEY,
   order_id INT NOT NULL,
-  product_id INT NOT NULL,
+  product_id INT NULL,
+  pc_part_id INT NULL,
   phone_variant_id INT NULL,
   quantity INT NOT NULL DEFAULT 1,
   price_at_purchase DECIMAL(10,2) NOT NULL,
   FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
   FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT,
+  FOREIGN KEY (pc_part_id) REFERENCES pc_parts(id) ON DELETE RESTRICT,
   FOREIGN KEY (phone_variant_id) REFERENCES phone_variants(id) ON DELETE RESTRICT
 );
 
