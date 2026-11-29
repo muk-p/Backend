@@ -369,7 +369,7 @@ router.post('/mpesa-callback', async (req, res) => {
         let items;
         try {
           [items] = await connection.query(
-            'SELECT product_id, phone_variant_id, quantity FROM order_items WHERE order_id = ?',
+            'SELECT product_id, pc_part_id, phone_variant_id, quantity FROM order_items WHERE order_id = ?',
             [orderId]
           );
         } catch (error) {
@@ -384,6 +384,11 @@ router.post('/mpesa-callback', async (req, res) => {
             await connection.query(
               'UPDATE phone_variants SET stock = stock + ? WHERE id = ?',
               [item.quantity, item.phone_variant_id]
+            );
+          } else if (item.pc_part_id) {
+            await connection.query(
+              'UPDATE pc_parts SET stock = stock + ? WHERE id = ?',
+              [item.quantity, item.pc_part_id]
             );
           } else {
             await connection.query(

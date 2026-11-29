@@ -85,14 +85,11 @@ CREATE TABLE IF NOT EXISTS pc_parts (
   description TEXT NULL,
   price DECIMAL(10,2) NULL,
   stock INT NOT NULL DEFAULT 0,
-  product_id INT NULL,                 -- legacy link retained for migration compatibility
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_pc_parts_product (product_id),
   INDEX idx_pc_parts_active (is_active),
-  INDEX idx_pc_parts_created_at (created_at),
-  FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+  INDEX idx_pc_parts_created_at (created_at)
 );
 
 -- 5b. PC SETUPS (Saved builds: a PC plus its display, keyboard, mouse and so on)

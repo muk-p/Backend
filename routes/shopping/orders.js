@@ -52,10 +52,11 @@ router.get('/order/:identifier', async (req, res) => {
     let items;
     try {
       [items] = await pool.query(
-        `SELECT oi.product_id, oi.phone_variant_id, pv.variant_label, pv.market, pv.warranty,
-                oi.quantity, oi.price_at_purchase AS unit_price, p.name AS item_name
+        `SELECT oi.product_id, oi.pc_part_id, oi.phone_variant_id, pv.variant_label, pv.market, pv.warranty,
+                oi.quantity, oi.price_at_purchase AS unit_price, COALESCE(p.name, pp.name) AS item_name
          FROM order_items oi
          LEFT JOIN products p ON p.id = oi.product_id
+         LEFT JOIN pc_parts pp ON pp.id = oi.pc_part_id
          LEFT JOIN phone_variants pv ON pv.id = oi.phone_variant_id
          WHERE oi.order_id = ?`,
         [order.id]

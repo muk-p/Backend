@@ -8,6 +8,7 @@
     "dev": "nodemon server.js",
     "init-db": "node scripts/init-db.js",
     "migrate:pc-parts": "node scripts/migrate-pc-parts.js",
+    "detach:pc-parts": "node scripts/detach-pc-parts-from-products.js",
     "migrate:product-images": "node scripts/migrate-product-images.js",
     "migrate:phone-variants": "node scripts/migrate-phone-variants.js",
     "import:phones": "node scripts/import-phone-catalog.js",

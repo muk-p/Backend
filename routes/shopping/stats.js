@@ -32,21 +32,50 @@ router.get('/', auth, async (req, res) => {
       FROM products
     `);
 
-    const [topProductRows] = await pool.query(`
-      SELECT
-        p.id,
-        p.name,
-        p.category,
-        SUM(oi.quantity) AS sales,
-        SUM(oi.quantity * oi.price_at_purchase) AS revenue
-      FROM order_items oi
-      JOIN products p ON p.id = oi.product_id
-      JOIN orders o ON o.id = oi.order_id
-      WHERE o.status != 'canceled'
-      GROUP BY p.id, p.name, p.category
-      ORDER BY sales DESC, revenue DESC
-      LIMIT 3
-    `);
+    let topProductRows;
+    try {
+      // Shop products and PC parts are separate tables, so count both kinds of order line.
+      [topProductRows] = await pool.query(`
+        SELECT
+          item.id,
+          item.name,
+          item.category,
+          SUM(item.quantity) AS sales,
+          SUM(item.quantity * item.price_at_purchase) AS revenue
+        FROM (
+          SELECT p.id, p.name, p.category, oi.quantity, oi.price_at_purchase, oi.order_id
+          FROM order_items oi
+          JOIN products p ON p.id = oi.product_id
+          UNION ALL
+          SELECT pp.id, pp.name, 'PC Parts' AS category, oi.quantity, oi.price_at_purchase, oi.order_id
+          FROM order_items oi
+          JOIN pc_parts pp ON pp.id = oi.pc_part_id
+        ) item
+        JOIN orders o ON o.id = item.order_id
+        WHERE o.status != 'canceled'
+        GROUP BY item.id, item.name, item.category
+        ORDER BY sales DESC, revenue DESC
+        LIMIT 3
+      `);
+    } catch (error) {
+      if (error.code !== 'ER_BAD_FIELD_ERROR' && error.code !== 'ER_NO_SUCH_TABLE') throw error;
+      // Database not migrated for PC parts yet: shop products only.
+      [topProductRows] = await pool.query(`
+        SELECT
+          p.id,
+          p.name,
+          p.category,
+          SUM(oi.quantity) AS sales,
+          SUM(oi.quantity * oi.price_at_purchase) AS revenue
+        FROM order_items oi
+        JOIN products p ON p.id = oi.product_id
+        JOIN orders o ON o.id = oi.order_id
+        WHERE o.status != 'canceled'
+        GROUP BY p.id, p.name, p.category
+        ORDER BY sales DESC, revenue DESC
+        LIMIT 3
+      `);
+    }
 
     const [recentOrderRows] = await pool.query(`
       SELECT

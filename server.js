@@ -19,6 +19,21 @@ app.set('trust proxy', 1);
 // Performance optimizations
 app.use(compression());
 
+// Local development only: never let the browser reuse an old API response or upload.
+// Requests to localhost (or any host while DISABLE_HTTP_CACHE=true in .env) get "no-store" in place
+// of whatever Cache-Control a route sets. Deployed requests are not affected.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+app.use((req, res, next) => {
+  if (process.env.DISABLE_HTTP_CACHE === 'true' || LOCAL_HOSTS.has(req.hostname)) {
+    const setHeader = res.setHeader.bind(res);
+    res.setHeader = (name, value) => {
+      setHeader(name, /^cache-control$/i.test(String(name)) ? 'no-store' : value);
+      return res;
+    };
+  }
+  next();
+});
+
 // Security configuration headers
 app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" }

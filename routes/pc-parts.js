@@ -197,7 +197,6 @@ const toPart = (row) => ({
   model_scale: row.model_scale === null || row.model_scale === undefined ? 1 : Number(row.model_scale),
   description: row.description,
   price: row.price,
-  product_id: null,
   stock: row.stock === null || row.stock === undefined ? null : Number(row.stock),
   is_active: Boolean(row.is_active),
   created_at: row.created_at,
@@ -217,13 +216,6 @@ const getPartById = async (id) => {
   );
   return rows[0] || null;
 };
-
-const slugify = (text) => String(text || '')
-  .toLowerCase()
-  .trim()
-  .replace(/\s+/g, '-')
-  .replace(/[^\w-]+/g, '')
-  .replace(/--+/g, '-');
 
 const parseJsonField = (raw, emptyValue) => {
   if (raw === undefined || raw === null || raw === '') return { value: emptyValue };
@@ -248,6 +240,33 @@ const normalizeFrame = (raw, label) => {
   return { position, rotation };
 };
 
+// Compatibility tags (for example am5, ddr5, atx). A socket can require tags and a part's plug-in
+// point can carry them: a part fits only when the socket type matches AND it has every required tag.
+const MAX_TAGS = 10;
+const TAG_PATTERN = /^[a-z0-9_-]{1,30}$/i;
+
+const normalizeTags = (raw, label) => {
+  if (raw === undefined || raw === null || raw === '') return { value: [] };
+  if (!Array.isArray(raw)) return { error: `${label} tags must be a list.` };
+  if (raw.length > MAX_TAGS) return { error: `${label} can have at most ${MAX_TAGS} tags.` };
+
+  const value = [];
+  for (const tag of raw) {
+    const clean = String(tag).trim().toLowerCase();
+    if (!TAG_PATTERN.test(clean)) {
+      return { error: `Tags use letters, numbers, dashes or underscores (up to 30 characters): "${tag}".` };
+    }
+    if (!value.includes(clean)) value.push(clean);
+  }
+  return { value };
+};
+
+const missingTags = (socket, anchor) => (
+  (Array.isArray(socket.requires) ? socket.requires : []).filter(
+    (tag) => !(Array.isArray(anchor?.tags) ? anchor.tags : []).includes(tag)
+  )
+);
+
 const normalizeSockets = (raw) => {
   if (!Array.isArray(raw)) return { error: 'Sockets must be a list.' };
   if (raw.length > MAX_SOCKETS) return { error: `A part can have at most ${MAX_SOCKETS} sockets.` };
@@ -266,8 +285,13 @@ const normalizeSockets = (raw) => {
     if (seen.has(name.toLowerCase())) return { error: `Socket name "${name}" is used more than once.` };
     const frame = normalizeFrame(socket, `Socket "${name}"`);
     if (frame.error) return frame;
+    const requires = normalizeTags(socket?.requires, `Socket "${name}"`);
+    if (requires.error) return requires;
     seen.add(name.toLowerCase());
-    value.push({ name, type, position: frame.position, rotation: frame.rotation });
+    value.push({
+      name, type, position: frame.position, rotation: frame.rotation,
+      ...(requires.value.length ? { requires: requires.value } : {}),
+    });
   }
   return { value };
 };
@@ -282,7 +306,14 @@ const normalizeAnchor = (raw) => {
   }
   const frame = normalizeFrame(raw, 'Anchor');
   if (frame.error) return frame;
-  return { value: { type, position: frame.position, rotation: frame.rotation } };
+  const tags = normalizeTags(raw.tags, 'Plug-in point');
+  if (tags.error) return tags;
+  return {
+    value: {
+      type, position: frame.position, rotation: frame.rotation,
+      ...(tags.value.length ? { tags: tags.value } : {}),
+    },
+  };
 };
 
 const findSocketsInUse = async (partId) => {
@@ -397,7 +428,7 @@ const validatePartFields = (body, existing = null) => {
 
 router.get('/', async (req, res) => {
   try {
-    res.set('Cache-Control', 'public, max-age=300');
+    res.set('Cache-Control', 'no-cache'); // always revalidate (ETag keeps it cheap): stock changes with every sale
     const [rows] = await pool.query(
       `SELECT ${PART_COLUMNS}
        ${PART_FROM} WHERE p.is_active = 1 ORDER BY p.name ASC`
@@ -542,6 +573,10 @@ const validateSetupPayload = async (body) => {
       if (!anchor || anchor.type !== socket.type) {
         return { error: `${part.name} cannot plug into the ${socket.type} socket on ${parent.part.name}.` };
       }
+      const lacking = missingTags(socket, anchor);
+      if (lacking.length) {
+        return { error: `${part.name} is not compatible with the ${socketName} socket on ${parent.part.name} (needs: ${lacking.join(', ')}).` };
+      }
 
       const slotKey = `${parentKey}::${socketName}`;
       if (usedSockets.has(slotKey)) {
@@ -588,7 +623,7 @@ const insertSetupItems = async (connection, setupId, items) => {
 
 router.get('/setups', async (req, res) => {
   try {
-    res.set('Cache-Control', 'public, max-age=300');
+    res.set('Cache-Control', 'no-cache'); // always revalidate (ETag keeps it cheap): stock changes with every sale
     res.json({ setups: await loadSetups({ activeOnly: true }) });
   } catch (error) {
     console.error('PC setups list fetch failed:', error);
@@ -698,7 +733,7 @@ router.get('/:id', async (req, res) => {
   try {
     const part = await getPartById(id);
     if (!part || !part.is_active) return res.status(404).json({ message: 'PC part not found.' });
-    res.set('Cache-Control', 'public, max-age=300');
+    res.set('Cache-Control', 'no-cache'); // always revalidate (ETag keeps it cheap): stock changes with every sale
     res.json({ part: toPart(part) });
   } catch (error) {
     console.error('PC part fetch failed:', error);

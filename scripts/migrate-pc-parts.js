@@ -52,12 +52,15 @@ async function migratePcParts() {
 
     if (!existingColumns.has('stock')) {
       await pool.query('ALTER TABLE pc_parts ADD COLUMN stock INT NOT NULL DEFAULT 0');
-      await pool.query(
-        `UPDATE pc_parts p
-         JOIN products pr ON pr.id = p.product_id
-         SET p.stock = GREATEST(0, pr.stock)`
-      );
-      console.log('Added pc_parts.stock and copied existing linked stock.');
+      if (existingColumns.has('product_id')) {
+        // Databases that still have the old link: start from the stock the linked product had.
+        await pool.query(
+          `UPDATE pc_parts p
+           JOIN products pr ON pr.id = p.product_id
+           SET p.stock = GREATEST(0, pr.stock)`
+        );
+      }
+      console.log('Added pc_parts.stock.');
     }
 
     await pool.query(`
@@ -89,18 +92,6 @@ async function migratePcParts() {
     `);
     console.log('PC setups tables are ready.');
 
-    // Selling parts: every PC part is linked to a row in `products`, so the existing
-    // cart, checkout, stock and orders work for parts unchanged.
-    if (!existingColumns.has('product_id')) {
-      await pool.query('ALTER TABLE pc_parts ADD COLUMN product_id INT NULL');
-      await pool.query('ALTER TABLE pc_parts ADD UNIQUE KEY uq_pc_parts_product (product_id)');
-      await pool.query(
-        `ALTER TABLE pc_parts ADD CONSTRAINT fk_pc_parts_product
-         FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL`
-      );
-      console.log('Added pc_parts.product_id.');
-    }
-
     const [orderItemColumns] = await pool.query(
       `SELECT COLUMN_NAME FROM information_schema.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'order_items'`
@@ -116,36 +107,12 @@ async function migratePcParts() {
       console.log('Added order_items.pc_part_id.');
     }
 
-    const slugify = (text) => String(text || '')
-      .toLowerCase()
-      .trim()
-      .replace(/\s+/g, '-')
-      .replace(/[^\w-]+/g, '')
-      .replace(/--+/g, '-');
-
-    const [unlinked] = await pool.query(
-      `SELECT id, name, image_url, description, price FROM pc_parts WHERE product_id IS NULL`
-    );
-    let linked = 0;
-    for (const part of unlinked) {
-      const baseSlug = slugify(part.name) || `pc-part-${part.id}`;
-      for (const slug of [baseSlug, `${baseSlug}-${part.id}`]) {
-        try {
-          // Stock starts at 0: set it from the manager before customers can buy the part.
-          const [result] = await pool.query(
-            `INSERT INTO products (slug, name, category, price, stock, image_url, images, description)
-             VALUES (?, ?, 'PC Parts', ?, 0, ?, ?, ?)`,
-            [slug, part.name, part.price || 0, part.image_url, JSON.stringify(part.image_url ? [part.image_url] : []), part.description]
-          );
-          await pool.query('UPDATE pc_parts SET product_id = ? WHERE id = ?', [result.insertId, part.id]);
-          linked += 1;
-          break;
-        } catch (error) {
-          if (error.code !== 'ER_DUP_ENTRY') throw error;
-        }
-      }
+    if (existingColumns.has('product_id')) {
+      console.log(
+        'Note: pc_parts.product_id still exists (an old link to the products table).\n'
+        + 'Detach it with: npm run detach:pc-parts   (add --apply to make the changes)'
+      );
     }
-    console.log(`Linked ${linked} of ${unlinked.length} existing PC parts to store products (stock 0).`);
   } catch (error) {
     console.error('Failed to migrate the PC parts tables:', error.message);
     process.exitCode = 1;
